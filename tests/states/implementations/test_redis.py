@@ -17,19 +17,20 @@ def test_missing_config():
 
 def test_sync_state():
     state = RedisState(REDIS_URL="redis://")
-    with patch.object(SyncRedis, "from_url", side_effect=[MagicMock(), MagicMock()]):
-        with state._sync_state() as a1:
-            with state._sync_state() as a2:
-                assert id(a1) == id(a2)
+    with (
+        patch.object(SyncRedis, "from_url", side_effect=[MagicMock(), MagicMock()]),
+        state._sync_state() as a1,
+        state._sync_state() as a2,
+    ):
+        assert id(a1) == id(a2)
 
 
 @pytest.mark.asyncio
 async def test_async_state():
     state = RedisState(REDIS_URL="redis://")
     with patch.object(AsyncRedis, "from_url", side_effect=[AsyncMock(), AsyncMock()]):
-        async with state._async_state() as a1:
-            async with state._async_state() as a2:
-                assert id(a1) == id(a2)
+        async with state._async_state() as a1, state._async_state() as a2:
+            assert id(a1) == id(a2)
 
 
 def test_sync_state_set():

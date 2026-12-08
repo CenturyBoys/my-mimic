@@ -158,7 +158,7 @@ def test_sync_unset(state_with_data):
     state, data = state_with_data
     _key = "key_1"
     state.sync_set(_key, 10, 1)
-    assert 10 == state.sync_get(_key)
+    assert state.sync_get(_key) == 10
     state.sync_unset(_key)
     assert state.sync_get(_key) is MISS
 
@@ -175,7 +175,7 @@ async def test_async_unset(state_with_data):
     state, data = state_with_data
     _key = "key_1"
     await state.async_set(_key, 10, 1)
-    assert 10 == await state.async_get(_key)
+    assert await state.async_get(_key) == 10
     await state.async_unset(_key)
     assert await state.async_get(_key) is MISS
 

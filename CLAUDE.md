@@ -65,6 +65,7 @@ before committing — this mirrors the CI gate.
   change it without a migration story.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `chore:`, …), matching the
   existing history.
-- **Versioning:** bump `version` in `pyproject.toml`; publishing happens on a GitHub
-  release via `.github/workflows/publish.yml`.
+- **Versioning:** bump `version` in `pyproject.toml`, then push a matching `vX.Y.Z` tag
+  — `.github/workflows/publish.yml` is tag-driven and verifies the tag equals the
+  package version before publishing to PyPI.
 - `py.typed` ships with the package (PEP 561) — keep it.

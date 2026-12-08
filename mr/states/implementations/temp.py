@@ -2,6 +2,7 @@
 Temp file state implementation
 """
 
+import contextlib
 import os
 import pickle
 import tempfile
@@ -60,10 +61,8 @@ class TempFileState(IState):
 
     def sync_unset(self, key: str) -> None:
         path = self.get_path(key=key)
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.remove(path)
-        except FileNotFoundError:
-            pass
 
     def sync_set(self, key: str, value: Any, ttl: Ttl = NO_TTL) -> None:
         path = self.get_path(key=key)
@@ -96,8 +95,6 @@ class TempFileState(IState):
         if ttl is NO_TTL or (created_at + ttl) >= time.time():
             return value
         # expired: drop the file so stale entries don't pile up on disk
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.remove(path)
-        except FileNotFoundError:
-            pass
         return MISS
