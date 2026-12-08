@@ -39,7 +39,7 @@ class StubState(IState):
 
 def test_slots():
     config = Config(state=StubState, state_kwargs={"key": "value"})
-    assert config.__slots__ == ("state", "state_kwargs", "_state")
+    assert config.__slots__ == ("state", "state_kwargs", "namespace", "_state")
 
 
 def test_frozen():
