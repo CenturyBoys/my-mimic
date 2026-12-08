@@ -1,6 +1,6 @@
 [project]
 name = "my-mimic"
-version = "0.6.0"
+version = "1.0.0"
 description = "Cache/Memoization package"
 authors = [
     { name = "Marco Sievers de Almeida Ximit Gaia", email = "im.ximit@gmail.com" },
@@ -32,6 +32,8 @@ dev = [
     "mypy>=1.11.0",
     "redis>=5.0.8",
     "aiofile>=3.8.8",
+    # mutatest imports setuptools at runtime; it is no longer bundled on 3.12+.
+    "setuptools>=70",
 ]
 
 [build-system]
@@ -46,7 +48,7 @@ line-length = 88
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "W", "UP", "B"]
+select = ["E", "F", "I", "W", "UP", "B", "ASYNC", "SIM", "C4"]
 ignore = ["E501"]
 
 [tool.mypy]

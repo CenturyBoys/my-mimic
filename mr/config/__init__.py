@@ -2,8 +2,6 @@
 Config for Mr Mime
 """
 
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,6 +16,10 @@ class Config:
 
     state: type[IState]
     state_kwargs: dict[str, Any] = field(default_factory=dict)
+    #: Prefix mixed into every cache key. Use it to isolate tenants/apps that
+    #: share a backend, and to force a clean cutover on deploys that change the
+    #: shape of cached values (bump the namespace -> old keys are never read).
+    namespace: str = ""
     _state: IState | None = None
 
     def __post_init__(self) -> None:
@@ -27,27 +29,10 @@ class Config:
     @property
     def initialized_state(self) -> IState:
         """
-        Initialized state
-        @return:
+        The state instance, created lazily on first access and reused after.
         """
         if self._state is None:
             state = self.state(**self.state_kwargs)
             object.__setattr__(self, "_state", state)
             return state
         return self._state
-
-    @contextmanager
-    def sync_acquire_state(self) -> Iterator[IState]:
-        """
-        Get sync state
-        :return: IState
-        """
-        yield self.initialized_state
-
-    @asynccontextmanager
-    async def async_acquire_state(self) -> AsyncIterator[IState]:
-        """
-        Get async state
-        :return: IState
-        """
-        yield self.initialized_state

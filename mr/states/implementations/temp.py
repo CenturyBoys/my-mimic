@@ -2,17 +2,18 @@
 Temp file state implementation
 """
 
+import contextlib
 import os
 import pickle
 import tempfile
-from datetime import datetime, timezone
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 import aiofile
 
-from mr.states.interface import NO_TTL, IState, Ttl
+from mr.states.interface import MISS, NO_TTL, IState, Ttl
 
 #: Pickle protocol pinned so the on-disk format stays stable across Python versions.
 _PICKLE_PROTOCOL = 4
@@ -51,55 +52,49 @@ class TempFileState(IState):
 
     def sync_get(self, key: str) -> Any:
         path = self.get_path(key=key)
-        if path.exists():
+        try:
             with open(path, "rb") as file:
-                value = file.read()
-            return self.__unpickle_with_header(value)
-        return None
+                raw = file.read()
+        except FileNotFoundError:
+            return MISS
+        return self.__unpack(raw, path)
 
     def sync_unset(self, key: str) -> None:
         path = self.get_path(key=key)
-        if path.exists():
+        with contextlib.suppress(FileNotFoundError):
             os.remove(path)
-        return None
 
     def sync_set(self, key: str, value: Any, ttl: Ttl = NO_TTL) -> None:
         path = self.get_path(key=key)
         with open(path, "wb") as file:
-            file.write(self.__pickle_with_header(value, ttl))
+            file.write(self.__pack(value, ttl))
 
     async def async_get(self, key: str) -> Any:
         path = self.get_path(key=key)
-        if path.exists():
-            async with aiofile.async_open(path, "rb") as file:
-                value = await file.read()
-            return self.__unpickle_with_header(value)
-        return None
+        if not path.exists():
+            return MISS
+        async with aiofile.async_open(path, "rb") as file:
+            raw = await file.read()
+        return self.__unpack(raw, path)
 
     async def async_set(self, key: str, value: Any, ttl: Ttl = NO_TTL) -> None:
         path = self.get_path(key=key)
         async with aiofile.async_open(path, "wb") as file:
-            await file.write(self.__pickle_with_header(value, ttl))
+            await file.write(self.__pack(value, ttl))
 
     async def async_unset(self, key: str) -> None:
         self.sync_unset(key)
-        return None
 
     @staticmethod
-    def __pickle_with_header(value: Any, ttl: Ttl = NO_TTL) -> bytes:
-        pack = {
-            "created_at": datetime.now(timezone.utc).timestamp(),
-            "ttl": ttl,
-            "value": pickle.dumps(value, protocol=_PICKLE_PROTOCOL),
-        }
-        return pickle.dumps(pack, protocol=_PICKLE_PROTOCOL)
+    def __pack(value: Any, ttl: Ttl = NO_TTL) -> bytes:
+        return pickle.dumps((time.time(), ttl, value), protocol=_PICKLE_PROTOCOL)
 
     @staticmethod
-    def __unpickle_with_header(pack_bytes: bytes) -> Any:
-        now_timestamp = datetime.now(timezone.utc).timestamp()
-        pack = pickle.loads(pack_bytes)
-        register_timestamp = pack.get("created_at")
-        _ttl = pack.get("ttl")
-        if _ttl == NO_TTL or ((register_timestamp + _ttl) >= now_timestamp):
-            return pickle.loads(pack.get("value"))
-        return None
+    def __unpack(raw: bytes, path: Path) -> Any:
+        created_at, ttl, value = pickle.loads(raw)
+        if ttl is NO_TTL or (created_at + ttl) >= time.time():
+            return value
+        # expired: drop the file so stale entries don't pile up on disk
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
+        return MISS

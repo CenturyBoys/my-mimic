@@ -152,7 +152,7 @@ mr.Mime.set_config(
 )
 ```
 
-#### Redis
+#### Temp file
 
 This extra add the aiofile [package](https://pypi.org/project/aiofile/) in version `^3.8.8`. All result will be `serialized` to be stored and `unserialized` to be returned using the [pickle lib](https://docs.python.org/3/library/pickle.html).
 
@@ -183,7 +183,7 @@ mr.Mime.set_config(
 
 ### How to use
 
-For that we use `mr.Mime` as decorator that receive a ttl as argument. That means the ttl is the seconds that the cache will have to live. Set None to never die.
+For that we use `mr.Mime` as decorator that receive a ttl as argument. That means the ttl is the seconds that the cache will have to live. Omit it (or pass `mr.states.interface.NO_TTL`) to never die.
 
 Mime works fine with sync and async functions too.
 
@@ -218,11 +218,60 @@ Function was called
 3
 ```
 
+### Namespace
+
+`Config` accepts a `namespace` that is mixed into every cache key. Use it to isolate
+tenants or applications that **share a backend** (Redis/temp files have no built-in key
+separation), and to force a clean cutover on a deploy that changes the *shape* of cached
+values: bump the namespace and the old keys are simply never read again (they expire on
+their own TTL).
+
+```python
+import mr
+
+mr.Mime.set_config(
+    config=mr.Config(
+        state=mr.states.RedisState,
+        state_kwargs={"REDIS_URL": "redis://"},
+        namespace="orders-v2",  # bump on breaking deploys / per tenant
+    )
+)
+```
+
+### Tuning
+
+**Bounded memory (`maxsize`).** `MemoryState` is unbounded by default. Pass `maxsize`
+to turn it into an LRU cache that evicts the least-recently-used entry once full, and
+expired entries are purged on read:
+
+```python
+mr.Mime.set_config(
+    config=mr.Config(state=mr.states.MemoryState, state_kwargs={"maxsize": 10_000})
+)
+```
+
+**Single-flight (stampede protection).** On a cache miss, concurrent callers of the same
+key would normally all recompute the function at once. `Mime` collapses them into a
+single computation by default (`single_flight=True`); the others wait and read the
+freshly-cached value. Disable it with `single_flight=False` if your function is cheap and
+you prefer no locking:
+
+```python
+@mr.Mime(ttl=60, single_flight=True)
+def expensive(param_a: int): ...
+```
+
+### Security
+
+`RedisState` and `TempFileState` serialize values with `pickle`. **Never point them at a
+store that untrusted parties can write to** — unpickling attacker-controlled bytes can
+execute arbitrary code. Keep the backend private to your application.
+
 ### Invalidation
 
 Every decorated function exposes an `invalidate` method that drops the cached entry
-for a specific set of arguments (the cache key is `sha256(func_name + args + kwargs)`).
-Call it with the same arguments you used to call the function.
+for a specific set of arguments. Call it with the same arguments you used to call the
+function.
 
 ```python
 import mr
@@ -248,3 +297,28 @@ async def cached_callback(param_a: int, param_b: int):
 
 await cached_callback.invalidate(1, 2)
 ```
+
+### Batch (fetch-many)
+
+`Mime(...).batch` memoizes a "fetch many" function **per item**. The decorated function
+receives an iterable of ids as its first argument and returns a `{id: value}` mapping;
+each id is cached under its own key, so a call only invokes your function for the ids
+that are *not* already cached. With `RedisState` those lookups and writes happen in a
+single round-trip (`MGET` / pipeline) instead of one per id.
+
+```python
+import mr
+
+
+@mr.Mime(ttl=60).batch
+def find_by_ids(ids: list[int]) -> dict[int, str]:
+    # called only with the ids that are not cached yet
+    return {i: db_lookup(i) for i in ids}
+
+
+find_by_ids([1, 2, 3])  # all computed and cached
+find_by_ids([2, 3, 4])  # only id 4 is computed; 2 and 3 come from cache
+```
+
+It works the same for `async def` functions. Ids omitted from the returned mapping are
+not cached (no negative caching), and single-flight does not apply to batch calls.

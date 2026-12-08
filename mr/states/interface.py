@@ -3,14 +3,32 @@ State interface. You can implement your own State approach
 """
 
 from abc import ABC, abstractmethod
-from inspect import _empty
-from typing import Any
+from typing import Any, Final
+
+
+class _NoTtl:
+    """Sentinel *type* meaning "this cache entry never expires".
+
+    It is a class (not an instance) so it pickles by qualified reference,
+    keeping the on-disk/redis header stable across processes.
+    """
+
 
 #: Sentinel used as the default ``ttl`` meaning "this cache entry never expires".
-NO_TTL = _empty
+NO_TTL: Final = _NoTtl
 
 #: A time-to-live in seconds, or :data:`NO_TTL` to live forever.
-Ttl = int | type[_empty]
+Ttl = int | type[_NoTtl]
+
+
+class _Miss:
+    """Sentinel type for a cache miss, distinct from a cached ``None``."""
+
+
+#: Returned by state getters when a key is absent or expired. Lets the cache
+#: store falsy values (``0``, ``""``, ``[]``, ``None`` ...) without treating
+#: them as misses. Never stored nor pickled.
+MISS: Final[Any] = _Miss
 
 
 class IState(ABC):
@@ -27,7 +45,7 @@ class IState(ABC):
         """
         Sync get implementation
         :param key: str
-        :return:
+        :return: the cached value, or :data:`MISS` when absent/expired
         """
 
     @abstractmethod
@@ -53,7 +71,7 @@ class IState(ABC):
         """
         Async get implementation
         :param key: str
-        :return:
+        :return: the cached value, or :data:`MISS` when absent/expired
         """
 
     @abstractmethod
@@ -73,3 +91,35 @@ class IState(ABC):
         :param key: str
         :return:
         """
+
+    # --- batch helpers -------------------------------------------------------
+    # Concrete defaults so existing backends keep working; backends that can do
+    # better (e.g. Redis MGET/pipeline) override these.
+
+    def sync_get_many(self, keys: list[str]) -> dict[str, Any]:
+        """Return a ``{key: value}`` map for the keys that are present (hit)."""
+        found: dict[str, Any] = {}
+        for key in keys:
+            value = self.sync_get(key)
+            if value is not MISS:
+                found[key] = value
+        return found
+
+    def sync_set_many(self, items: dict[str, Any], ttl: Ttl) -> None:
+        """Store several ``{key: value}`` entries under the same ``ttl``."""
+        for key, value in items.items():
+            self.sync_set(key, value, ttl)
+
+    async def async_get_many(self, keys: list[str]) -> dict[str, Any]:
+        """Async counterpart of :meth:`sync_get_many`."""
+        found: dict[str, Any] = {}
+        for key in keys:
+            value = await self.async_get(key)
+            if value is not MISS:
+                found[key] = value
+        return found
+
+    async def async_set_many(self, items: dict[str, Any], ttl: Ttl) -> None:
+        """Async counterpart of :meth:`sync_set_many`."""
+        for key, value in items.items():
+            await self.async_set(key, value, ttl)
