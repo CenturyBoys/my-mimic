@@ -2,46 +2,58 @@
 Memory state implementation
 """
 
-from datetime import datetime, timezone
+import time
+from collections import OrderedDict
 from typing import Any
 
-from mr.states.interface import NO_TTL, IState, Ttl
+from mr.states.interface import MISS, NO_TTL, IState, Ttl
 
 
 class MemoryState(IState):
     """
-    State that use hash table to save cached returns
+    State that uses an in-process hash table to save cached returns.
+
+    Accepts an optional ``maxsize`` kwarg: when set, the store behaves as an
+    LRU cache and evicts the least-recently-used entry once full. Omitting it
+    (or ``None``) keeps the store unbounded.
     """
 
-    _state: dict[str, Any]
+    _state: "OrderedDict[str, dict[str, Any]]"
     _kwargs: dict[str, Any]
+    _maxsize: int | None
 
-    __slots__ = ("_state", "_kwargs")
+    __slots__ = ("_state", "_kwargs", "_maxsize")
 
     def __init__(self, **kwargs: Any) -> None:
         self._kwargs = kwargs
-        self._state = {}
+        self._maxsize = kwargs.get("maxsize")
+        self._state = OrderedDict()
 
     def sync_get(self, key: str) -> Any:
-        now_timestamp = datetime.now(timezone.utc).timestamp()
-        if register := self._state.get(key):
-            _ttl = register.get("ttl")
-            if _ttl == NO_TTL or ((register.get("created_at") + _ttl) >= now_timestamp):
-                return register.get("value")
-        return None
+        register = self._state.get(key)
+        if register is None:
+            return MISS
+        _ttl = register["ttl"]
+        if _ttl is NO_TTL or (register["created_at"] + _ttl) >= time.time():
+            self._state.move_to_end(key)
+            return register["value"]
+        # expired: purge so the store doesn't grow with dead entries
+        del self._state[key]
+        return MISS
 
     def sync_set(self, key: str, value: Any, ttl: Ttl = NO_TTL) -> None:
-        record = {
-            "created_at": datetime.now(timezone.utc).timestamp(),
+        self._state[key] = {
+            "created_at": time.time(),
             "ttl": ttl,
             "value": value,
         }
-        self._state.update({key: record})
+        self._state.move_to_end(key)
+        if self._maxsize is not None:
+            while len(self._state) > self._maxsize:
+                self._state.popitem(last=False)
 
     def sync_unset(self, key: str) -> None:
-        if key in self._state:
-            del self._state[key]
-        return None
+        self._state.pop(key, None)
 
     async def async_get(self, key: str) -> Any:
         return self.sync_get(key)
