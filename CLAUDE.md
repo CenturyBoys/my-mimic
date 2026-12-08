@@ -31,17 +31,24 @@ before committing — this mirrors the CI gate.
 ## Architecture
 
 - `mr/mime.py` — the `Mime` decorator. It is a `meeseeks` singleton keyed by args
-  (`by_args_hash=True`). `__call__` hashes `func_name + args + sorted(kwargs)` with
-  SHA-256, looks the key up in the configured state, and stores misses. Classes are
-  rejected (`TypeError`). Sync and async callables are detected with `inspect` and
-  wrapped separately. The returned wrapper also exposes `.invalidate(*args, **kwargs)`
-  (awaitable for async functions), which recomputes the same key and drops that entry
-  from the state — mirroring how `functools.lru_cache` attaches `cache_clear`.
+  (`by_args_hash=True`). The module-level `_build_key` builds a collision-safe key from
+  `repr((func_name, args, sorted(kwargs)))` hashed with `blake2b`, prefixed by
+  `Config.namespace`. `__call__` looks the key up in the configured state (reading
+  `Config.initialized_state` directly — no per-call context manager) and stores misses.
+  A cache hit is distinguished from a cached falsy value via the `MISS` sentinel.
+  Concurrent misses of the same key are collapsed by a per-key single-flight lock
+  (`single_flight=True` by default; async uses `asyncio.Lock`, sync a weakref-safe
+  `_SyncLock` wrapper, both held in a `WeakValueDictionary`). Classes are rejected
+  (`TypeError`). Sync and async callables are detected with `inspect` and wrapped
+  separately. The returned wrapper also exposes `.invalidate(*args, **kwargs)`
+  (awaitable for async functions), which drops that entry from the state.
 - `mr/config/__init__.py` — `Config`, a frozen slotted dataclass holding the state
-  class + its kwargs. `initialized_state` lazily instantiates the state (once).
+  class, its kwargs and a `namespace`. `initialized_state` lazily instantiates the
+  state (once).
 - `mr/states/interface.py` — `IState` ABC. Defines `NO_TTL` (the "never expires"
-  sentinel) and the `Ttl` type alias (`int | type[_empty]`). Implement this to add a
-  new backend.
+  sentinel *type*, picklable by reference), the `Ttl` alias (`int | type[_NoTtl]`), and
+  the `MISS` sentinel that getters return for an absent/expired key. Implement this to
+  add a new backend.
 - `mr/states/implementations/` — `MemoryState` (default), `RedisState`, `TempFileState`.
 - `mr/states/__init__.py` — re-exports the extras, guarded by `try/except ImportError`
   so the package imports cleanly without the optional deps installed.
