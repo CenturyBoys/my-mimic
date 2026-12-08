@@ -91,3 +91,35 @@ class IState(ABC):
         :param key: str
         :return:
         """
+
+    # --- batch helpers -------------------------------------------------------
+    # Concrete defaults so existing backends keep working; backends that can do
+    # better (e.g. Redis MGET/pipeline) override these.
+
+    def sync_get_many(self, keys: list[str]) -> dict[str, Any]:
+        """Return a ``{key: value}`` map for the keys that are present (hit)."""
+        found: dict[str, Any] = {}
+        for key in keys:
+            value = self.sync_get(key)
+            if value is not MISS:
+                found[key] = value
+        return found
+
+    def sync_set_many(self, items: dict[str, Any], ttl: Ttl) -> None:
+        """Store several ``{key: value}`` entries under the same ``ttl``."""
+        for key, value in items.items():
+            self.sync_set(key, value, ttl)
+
+    async def async_get_many(self, keys: list[str]) -> dict[str, Any]:
+        """Async counterpart of :meth:`sync_get_many`."""
+        found: dict[str, Any] = {}
+        for key in keys:
+            value = await self.async_get(key)
+            if value is not MISS:
+                found[key] = value
+        return found
+
+    async def async_set_many(self, items: dict[str, Any], ttl: Ttl) -> None:
+        """Async counterpart of :meth:`sync_set_many`."""
+        for key, value in items.items():
+            await self.async_set(key, value, ttl)

@@ -228,3 +228,52 @@ async def test_async_single_flight_disabled(mime_default):
     assert await f(1) == 1
     assert await f(1) == 1
     assert len(calls) == 1
+
+
+def test_batch_rejects_class(mime_default):
+    with pytest.raises(TypeError):
+
+        @mime_default().batch
+        class A:
+            pass
+
+
+def test_batch_sync_caches_per_id(mime_default):
+    calls = []
+
+    @mime_default(ttl=60).batch
+    def find_by_ids(ids):
+        calls.append(list(ids))
+        return {i: i * 10 for i in ids}
+
+    assert find_by_ids([1, 2, 3]) == {1: 10, 2: 20, 3: 30}
+    assert find_by_ids([2, 3, 4]) == {2: 20, 3: 30, 4: 40}
+    # the second call only recomputed the one missing id
+    assert calls == [[1, 2, 3], [4]]
+
+
+def test_batch_does_not_cache_omitted_ids(mime_default):
+    calls = []
+
+    @mime_default().batch
+    def f(ids):
+        calls.append(list(ids))
+        return {i: i for i in ids if i != 2}  # id 2 is never returned
+
+    assert f([1, 2]) == {1: 1}
+    assert f([1, 2]) == {1: 1}
+    assert calls == [[1, 2], [2]]  # id 1 cached, id 2 recomputed
+
+
+@pytest.mark.asyncio
+async def test_batch_async_caches_per_id(mime_default):
+    calls = []
+
+    @mime_default(ttl=60).batch
+    async def find_by_ids(ids):
+        calls.append(list(ids))
+        return {i: i * 10 for i in ids}
+
+    assert await find_by_ids([1, 2]) == {1: 10, 2: 20}
+    assert await find_by_ids([2, 3]) == {2: 20, 3: 30}
+    assert calls == [[1, 2], [3]]

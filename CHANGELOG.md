@@ -15,6 +15,10 @@ versions will never be read again — flush shared backends (Redis/temp) on upgr
 start them under a fresh `namespace`.
 
 ### Added
+- `Mime(...).batch`: per-item memoization for "fetch many" functions — only the
+  uncached ids are computed, and `RedisState` reads/writes the batch in one round-trip
+  via `MGET`/pipeline. Backed by new `(sync|async)_(get|set)_many` methods on `IState`
+  (concrete defaults, so existing custom backends keep working).
 - `Config.namespace`: a prefix mixed into every cache key, for isolating tenants/apps
   that share a backend and for forcing a clean cutover on deploys that change the shape
   of cached values.

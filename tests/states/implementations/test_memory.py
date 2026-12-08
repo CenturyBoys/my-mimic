@@ -145,6 +145,19 @@ def test_expired_entry_is_purged_on_get():
     assert "k" not in state._state
 
 
+def test_sync_get_many_set_many():
+    state = MemoryState()
+    state.sync_set_many({"a": 1, "b": 2}, NO_TTL)
+    assert state.sync_get_many(["a", "b", "c"]) == {"a": 1, "b": 2}
+
+
+@pytest.mark.asyncio
+async def test_async_get_many_set_many():
+    state = MemoryState()
+    await state.async_set_many({"a": 1, "b": 2}, NO_TTL)
+    assert await state.async_get_many(["a", "b", "c"]) == {"a": 1, "b": 2}
+
+
 def test_maxsize_evicts_least_recently_used():
     state = MemoryState(maxsize=2)
     state.sync_set("a", 1)

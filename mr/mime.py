@@ -176,3 +176,85 @@ class Mime:
 
         sync_mimic.invalidate = invalidate  # type: ignore[attr-defined]
         return cast(T, sync_mimic)
+
+    def batch(self, callable_obj: Callable[..., Any]) -> Callable[..., Any]:
+        """
+        Per-item memoization for "fetch many" functions.
+
+        The decorated function takes an iterable of ids as its first argument
+        (plus optional ``*args``/``**kwargs`` shared by the batch) and returns a
+        ``{id: value}`` mapping. Each id is cached under its own key, so a call
+        only invokes the wrapped function for the ids that are *not* cached, and
+        backends that support it (Redis) read/write the batch in one round-trip
+        via ``MGET``/pipeline. Ids omitted from the returned mapping are not
+        cached (no negative caching). Single-flight does not apply to batches.
+        """
+        if inspect.isclass(callable_obj):
+            raise TypeError(
+                "Mr. Mime don`t support class memoization for this use meeseeks-singleton package\n"
+                "link: https://pypi.org/project/meeseeks-singleton/"
+            )
+        func_name = getattr(callable_obj, "__name__", "")
+
+        def _keymap(
+            ids: list[Any], args: tuple[Any, ...], kwargs: dict[str, Any]
+        ) -> dict[Any, str]:
+            namespace = self._config.namespace
+            return {
+                item: _build_key(namespace, func_name, (item, *args), kwargs)
+                for item in ids
+            }
+
+        if inspect.iscoroutinefunction(callable_obj):
+
+            @functools.wraps(callable_obj)
+            async def async_batch(
+                ids: Any, *args: Any, **kwargs: Any
+            ) -> dict[Any, Any]:
+                ids = list(ids)
+                keymap = _keymap(ids, args, kwargs)
+                state = self._config.initialized_state
+                found = await state.async_get_many(list(keymap.values()))
+                result: dict[Any, Any] = {}
+                missing = []
+                for item in ids:
+                    key = keymap[item]
+                    if key in found:
+                        result[item] = found[key]
+                    else:
+                        missing.append(item)
+                if missing:
+                    computed = await callable_obj(missing, *args, **kwargs)
+                    await state.async_set_many(
+                        {keymap[item]: value for item, value in computed.items()},
+                        self._ttl,
+                    )
+                    result.update(computed)
+                return result
+
+            return async_batch
+
+        @functools.wraps(callable_obj)
+        def sync_batch(ids: Any, *args: Any, **kwargs: Any) -> dict[Any, Any]:
+            ids = list(ids)
+            keymap = _keymap(ids, args, kwargs)
+            state = self._config.initialized_state
+            found = state.sync_get_many(list(keymap.values()))
+            result: dict[Any, Any] = {}
+            missing = []
+            for item in ids:
+                key = keymap[item]
+                if key in found:
+                    result[item] = found[key]
+                else:
+                    missing.append(item)
+            if missing:
+                computed = callable_obj(missing, *args, **kwargs)
+                state.sync_set_many(
+                    {keymap[item]: value for item, value in computed.items()},
+                    self._ttl,
+                )
+                result.update(computed)
+            return result
+
+        return sync_batch

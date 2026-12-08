@@ -297,3 +297,28 @@ async def cached_callback(param_a: int, param_b: int):
 
 await cached_callback.invalidate(1, 2)
 ```
+
+### Batch (fetch-many)
+
+`Mime(...).batch` memoizes a "fetch many" function **per item**. The decorated function
+receives an iterable of ids as its first argument and returns a `{id: value}` mapping;
+each id is cached under its own key, so a call only invokes your function for the ids
+that are *not* already cached. With `RedisState` those lookups and writes happen in a
+single round-trip (`MGET` / pipeline) instead of one per id.
+
+```python
+import mr
+
+
+@mr.Mime(ttl=60).batch
+def find_by_ids(ids: list[int]) -> dict[int, str]:
+    # called only with the ids that are not cached yet
+    return {i: db_lookup(i) for i in ids}
+
+
+find_by_ids([1, 2, 3])  # all computed and cached
+find_by_ids([2, 3, 4])  # only id 4 is computed; 2 and 3 come from cache
+```
+
+It works the same for `async def` functions. Ids omitted from the returned mapping are
+not cached (no negative caching), and single-flight does not apply to batch calls.

@@ -93,3 +93,45 @@ class RedisState(IState):
     async def async_unset(self, key: str) -> None:
         async with self._async_state() as state:
             await state.delete(key)
+
+    def sync_get_many(self, keys: list[str]) -> dict[str, Any]:
+        if not keys:
+            return {}
+        with self._sync_state() as state:
+            raws = state.mget(keys)
+        return {
+            key: pickle.loads(cast(bytes, raw))
+            for key, raw in zip(keys, raws, strict=True)
+            if raw is not None
+        }
+
+    def sync_set_many(self, items: dict[str, Any], ttl: Ttl = NO_TTL) -> None:
+        if not items:
+            return
+        expiry = self._expiry(ttl)
+        with self._sync_state() as state:
+            pipe = state.pipeline()
+            for key, value in items.items():
+                pipe.set(key, pickle.dumps(value, protocol=_PICKLE_PROTOCOL), ex=expiry)
+            pipe.execute()
+
+    async def async_get_many(self, keys: list[str]) -> dict[str, Any]:
+        if not keys:
+            return {}
+        async with self._async_state() as state:
+            raws = await state.mget(keys)
+        return {
+            key: pickle.loads(cast(bytes, raw))
+            for key, raw in zip(keys, raws, strict=True)
+            if raw is not None
+        }
+
+    async def async_set_many(self, items: dict[str, Any], ttl: Ttl = NO_TTL) -> None:
+        if not items:
+            return
+        expiry = self._expiry(ttl)
+        async with self._async_state() as state:
+            pipe = state.pipeline()
+            for key, value in items.items():
+                pipe.set(key, pickle.dumps(value, protocol=_PICKLE_PROTOCOL), ex=expiry)
+            await pipe.execute()

@@ -122,6 +122,63 @@ def test_sync_get_cached_none_is_not_miss():
     assert value is not MISS
 
 
+def test_sync_get_many_uses_mget():
+    state = RedisState(REDIS_URL="redis://")
+    mock_object = MagicMock()
+    mock_object.mget.return_value = [pickle.dumps(1), None]
+    with patch.object(SyncRedis, "from_url", return_value=mock_object):
+        out = state.sync_get_many(["k1", "k2"])
+    mock_object.mget.assert_called_once_with(["k1", "k2"])
+    assert out == {"k1": 1}
+
+
+def test_sync_set_many_uses_pipeline():
+    state = RedisState(REDIS_URL="redis://")
+    mock_object = MagicMock()
+    pipe = MagicMock()
+    mock_object.pipeline.return_value = pipe
+    with patch.object(SyncRedis, "from_url", return_value=mock_object):
+        state.sync_set_many({"k1": 1, "k2": 2}, 5)
+    assert pipe.set.call_count == 2
+    pipe.execute.assert_called_once()
+
+
+def test_get_many_set_many_empty_are_noops():
+    state = RedisState(REDIS_URL="redis://")
+    assert state.sync_get_many([]) == {}
+    state.sync_set_many({}, 5)
+
+
+@pytest.mark.asyncio
+async def test_async_get_many_set_many_empty_are_noops():
+    state = RedisState(REDIS_URL="redis://")
+    assert await state.async_get_many([]) == {}
+    await state.async_set_many({}, 5)
+
+
+@pytest.mark.asyncio
+async def test_async_get_many_uses_mget():
+    state = RedisState(REDIS_URL="redis://")
+    mock_object = AsyncMock()
+    mock_object.mget.return_value = [pickle.dumps(1), None]
+    with patch.object(AsyncRedis, "from_url", return_value=mock_object):
+        out = await state.async_get_many(["k1", "k2"])
+    assert out == {"k1": 1}
+
+
+@pytest.mark.asyncio
+async def test_async_set_many_uses_pipeline():
+    state = RedisState(REDIS_URL="redis://")
+    mock_object = AsyncMock()
+    pipe = MagicMock()
+    pipe.execute = AsyncMock()
+    mock_object.pipeline = MagicMock(return_value=pipe)
+    with patch.object(AsyncRedis, "from_url", return_value=mock_object):
+        await state.async_set_many({"k1": 1, "k2": 2}, 5)
+    assert pipe.set.call_count == 2
+    pipe.execute.assert_awaited_once()
+
+
 def test_sync_state_unset():
     state = RedisState(REDIS_URL="redis://")
     mock_object = MagicMock()
