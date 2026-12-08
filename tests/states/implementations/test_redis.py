@@ -6,6 +6,7 @@ from redis.asyncio.client import Redis as AsyncRedis
 from redis.client import Redis as SyncRedis
 
 from mr.states import RedisState
+from mr.states.interface import MISS
 
 
 def test_missing_config():
@@ -38,7 +39,7 @@ def test_sync_state_set():
         state.sync_set(1, 10, 1)
         state.sync_set(1, 10, 1)
     assert mock_object.set.call_count == 2
-    assert mock_object.set.call_args.kwargs == {"ex": 1, "nx": True}
+    assert mock_object.set.call_args.kwargs == {"ex": 1}
 
 
 @pytest.mark.asyncio
@@ -49,7 +50,7 @@ async def test_async_state_set():
         await state.async_set(1, 10, 1)
         await state.async_set(1, 10, 1)
     assert mock_object.set.call_count == 2
-    assert mock_object.set.call_args.kwargs == {"ex": 1, "nx": True}
+    assert mock_object.set.call_args.kwargs == {"ex": 1}
 
 
 def test_sync_set():
@@ -75,7 +76,7 @@ def test_sync_get_none():
     mock_object.get.return_value = None
     with patch.object(SyncRedis, "from_url", return_value=mock_object):
         value = state.sync_get(1)
-    assert value is None
+    assert value is MISS
     mock_object.get.assert_called_once()
 
 
@@ -86,7 +87,7 @@ async def test_async_get_none():
     mock_object.get.return_value = None
     with patch.object(AsyncRedis, "from_url", return_value=mock_object):
         value = await state.async_get(1)
-    assert value is None
+    assert value is MISS
     mock_object.get.assert_called_once()
 
 
@@ -109,6 +110,16 @@ async def test_async_get():
         value = await state.async_get(1)
     assert value == 1
     mock_object.get.assert_called_once()
+
+
+def test_sync_get_cached_none_is_not_miss():
+    state = RedisState(REDIS_URL="redis://")
+    mock_object = MagicMock()
+    mock_object.get.return_value = pickle.dumps(None)
+    with patch.object(SyncRedis, "from_url", return_value=mock_object):
+        value = state.sync_get(1)
+    assert value is None
+    assert value is not MISS
 
 
 def test_sync_state_unset():
